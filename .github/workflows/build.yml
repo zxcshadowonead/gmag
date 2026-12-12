@@ -655,19 +655,19 @@ jobs:
                   title("Магазин Gmag")
                   sub("Баланс " + coins + " G. Монеты дают за трофеи.")
                   unlock("t_store")
-                  btn("Трофеи и монеты", false) { trophies() })
+                  btn("Трофеи и монеты", false) { trophies() }
                   val owned = prefs().getStringSet("owned", mutableSetOf()) ?: mutableSetOf()
-                  CATALOG.forEach { it ->
-                      val got = owned.contains(it.id)
+                  CATALOG.forEach { c ->
+                      val got = owned.contains(c.id)
                       val v = TextView(this)
-                      v.text = it.title + "\n" + it.plat + " · " + (if (got) "куплено" else if (it.price == 0) "бесплатно" else it.price.toString() + " G")
+                      v.text = c.title + "\n" + c.plat + " · " + (if (got) "куплено" else if (c.price == 0) "бесплатно" else c.price.toString() + " G")
                       v.textSize = 12.5f
                       v.setTextColor(if (got) OK else TXT)
                       v.setPadding(d(14), d(12), d(14), d(12))
                       v.setBackgroundColor(CARD)
                       v.isClickable = true
                       v.isFocusable = true
-                      v.setOnClickListener { buy(it) }
+                      v.setOnClickListener { buy(c) }
                       v.setOnFocusChangeListener { w, has ->
                           w.setBackgroundColor(if (has) FOC else CARD)
                       }
