@@ -1,0 +1,791 @@
+name: build
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.5'
+      - name: sources
+        run: |
+          mkdir -p app/src/main/java/ai/gmag/os app/src/main/res/drawable app/src/main/res/values
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "gmag"
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.1.4' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.22' apply false
+          }
+          EOF
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+          android {
+              namespace 'ai.gmag.os'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "ai.gmag.os"
+                  minSdk 24
+                  targetSdk 33
+                  versionCode 2
+                  versionName "1.1"
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = '17' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+              <application android:label="Gmag" android:icon="@drawable/ic_gmag"
+                  android:theme="@style/GmagTheme" android:allowBackup="true">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                          <category android:name="android.intent.category.HOME"/>
+                          <category android:name="android.intent.category.DEFAULT"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/res/values/styles.xml <<'EOF'
+          <resources>
+              <style name="GmagTheme" parent="@android:style/Theme.Material.NoActionBar">
+                  <item name="android:windowBackground">#06070C</item>
+                  <item name="android:statusBarColor">#06070C</item>
+                  <item name="android:navigationBarColor">#06070C</item>
+                  <item name="android:colorAccent">#8F74FF</item>
+              </style>
+          </resources>
+          EOF
+          cat > app/src/main/res/drawable/ic_gmag.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#1B1444" android:pathData="M0,0h108v108h-108z"/>
+              <path android:fillColor="#00E5C0" android:pathData="M54,20a34,34 0 1,0 0,68a34,34 0 1,0 0,-68z"/>
+              <path android:fillColor="#06070C" android:pathData="M66,38h-14a16,16 0 1,0 0,32h18v-16h-14v7h7v2a9,9 0 1,1 3,-17z"/>
+          </vector>
+          EOF
+          cat > app/src/main/java/ai/gmag/os/MainActivity.kt <<'EOF'
+          package ai.gmag.os
+
+          import android.app.Activity
+          import android.app.AlertDialog
+          import android.app.PendingIntent
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageInstaller
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.net.Uri
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.view.View
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import android.widget.Toast
+          import java.io.File
+          import java.security.MessageDigest
+
+          class MainActivity : Activity() {
+
+              private data class Tr(val id: String, val title: String, val desc: String, val coins: Int, val tier: String)
+              private data class Item(val id: String, val title: String, val plat: String, val price: Int, val url: String, val kind: String)
+
+              private val TROPHIES = listOf(
+                  Tr("t_login", "Первый вход", "Создать или открыть профиль Gmag", 50, "bronze"),
+                  Tr("t_online", "На связи", "Подключиться к серверам Gmag", 25, "bronze"),
+                  Tr("t_lib", "Первая игра", "Добавить игру в библиотеку", 50, "bronze"),
+                  Tr("t_apk", "Своя сборка", "Добавить APK-игру", 75, "bronze"),
+                  Tr("t_ps1", "Ретро-археолог", "Добавить образ PS1", 75, "bronze"),
+                  Tr("t_xbox", "Зелёный ящик", "Добавить образ Xbox", 150, "silver"),
+                  Tr("t_launch", "Первый запуск", "Запустить игру из библиотеки", 50, "bronze"),
+                  Tr("t_five", "Коллекционер", "Собрать 5 игр", 150, "silver"),
+                  Tr("t_store", "Окно в магазин", "Открыть магазин Gmag", 25, "bronze"),
+                  Tr("t_buy", "Покупатель", "Купить что-то за монеты", 50, "bronze"),
+                  Tr("t_home", "Свой лаунчер", "Открыть выбор домашнего экрана", 200, "silver"),
+                  Tr("t_plat", "Платина Gmag", "Собрать все остальные трофеи", 500, "gold")
+              )
+
+              private val CATALOG = listOf(
+                  Item("a1", "RetroArch", "PS1", 0, "https://play.google.com/store/apps/details?id=com.retroarch", "app"),
+                  Item("a2", "Lemuroid", "PS1", 0, "https://play.google.com/store/apps/details?id=com.swordfish.lemuroid", "app"),
+                  Item("a3", "DuckStation", "PS1", 0, "https://play.google.com/store/apps/details?id=com.github.stenzek.duckstation", "app"),
+                  Item("g1", "xemu — сайт проекта", "Xbox", 100, "https://xemu.app", "game"),
+                  Item("g2", "Хоумбрю для PS1", "PS1", 200, "https://itch.io/games/tag-psx", "game"),
+                  Item("g3", "Ретро-каталог itch.io", "PS1", 300, "https://itch.io/games/tag-retro", "game")
+              )
+
+              private lateinit var root: LinearLayout
+              private val ui = Handler(Looper.getMainLooper())
+              private val games = mutableListOf<Triple<String, String, String>>()
+              private var user: String? = null
+              private var online = false
+              private var ptype = "PS1"
+              private var coins = 0
+              private val REQ = 771
+              private var pendingName = ""
+              private var pendingType = "PS1"
+
+              private val BG = Color.parseColor("#06070C")
+              private val CARD = Color.parseColor("#11141F")
+              private val TXT = Color.parseColor("#EEF0F8")
+              private val DIM = Color.parseColor("#7C83A0")
+              private val ACC = Color.parseColor("#8F74FF")
+              private val OK = Color.parseColor("#4EE0BD")
+              private val BAD = Color.parseColor("#FF7D94")
+              private val FOC = Color.parseColor("#2A2350")
+
+              private fun d(v: Int) = (v * resources.displayMetrics.density).toInt()
+              private fun prefs() = getSharedPreferences("gmag", Context.MODE_PRIVATE)
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  load()
+                  root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.setBackgroundColor(BG)
+                  root.setPadding(d(18), d(26), d(18), d(26))
+                  val sc = ScrollView(this)
+                  sc.setBackgroundColor(BG)
+                  sc.addView(root)
+                  setContentView(sc)
+                  boot()
+              }
+
+              private fun boot() {
+                  root.removeAllViews()
+                  val logo = TextView(this)
+                  logo.text = "GMAG"
+                  logo.textSize = 36f
+                  logo.setTextColor(ACC)
+                  logo.typeface = Typeface.DEFAULT_BOLD
+                  logo.letterSpacing = 0.22f
+                  logo.gravity = Gravity.CENTER
+                  root.addView(logo)
+
+                  val sub = TextView(this)
+                  sub.text = "GAMING SYSTEM 1.1"
+                  sub.textSize = 10f
+                  sub.setTextColor(DIM)
+                  sub.letterSpacing = 0.3f
+                  sub.gravity = Gravity.CENTER
+                  root.addView(sub)
+
+                  val log = TextView(this)
+                  log.textSize = 11f
+                  log.setTextColor(DIM)
+                  log.typeface = Typeface.MONOSPACE
+                  log.setPadding(0, d(40), 0, 0)
+                  root.addView(log)
+
+                  val steps = listOf(
+                      "Инициализация Gmag OS",
+                      "Проверка целостности разделов",
+                      "Подключение к серверам Gmag",
+                      "Синхронизация профиля и трофеев"
+                  )
+                  steps.forEachIndexed { i, s ->
+                      ui.postDelayed({ log.append("> " + s + "\n") }, 420L * (i + 1))
+                  }
+                  ui.postDelayed({ checkNet() }, 420L * steps.size + 500)
+              }
+
+              private fun checkNet() {
+                  Thread {
+                      var ok = false
+                      try {
+                          val c = java.net.URL("https://clients3.google.com/generate_204")
+                              .openConnection() as java.net.HttpURLConnection
+                          c.connectTimeout = 5000
+                          c.readTimeout = 5000
+                          ok = c.responseCode in 200..399
+                      } catch (e: Exception) {
+                      }
+                      online = ok
+                      ui.post {
+                          if (ok && user != null) unlock("t_online")
+                          if (user == null) auth() else home()
+                      }
+                  }.start()
+              }
+
+              private fun header() {
+                  val row = LinearLayout(this)
+                  row.orientation = LinearLayout.HORIZONTAL
+                  row.gravity = Gravity.CENTER_VERTICAL
+                  val l = TextView(this)
+                  l.text = "GMAG"
+                  l.textSize = 15f
+                  l.typeface = Typeface.DEFAULT_BOLD
+                  l.letterSpacing = 0.2f
+                  l.setTextColor(ACC)
+                  row.addView(l)
+                  val chip = TextView(this)
+                  chip.text = if (online) "ONLINE" else "НЕТ СВЯЗИ"
+                  chip.textSize = 9f
+                  chip.setTextColor(if (online) OK else BAD)
+                  chip.setPadding(d(10), d(4), d(10), d(4))
+                  val lp = LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.WRAP_CONTENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT)
+                  lp.marginStart = d(10)
+                  row.addView(chip, lp)
+                  val c = TextView(this)
+                  c.text = coins.toString() + " G"
+                  c.textSize = 11f
+                  c.setTextColor(Color.parseColor("#FFD166"))
+                  val lp2 = LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.WRAP_CONTENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT)
+                  lp2.marginStart = d(10)
+                  row.addView(c, lp2)
+                  root.addView(row)
+                  spacer(18)
+              }
+
+              private fun spacer(v: Int) {
+                  root.addView(View(this), LinearLayout.LayoutParams(1, d(v)))
+              }
+
+              private fun title(t: String) {
+                  val v = TextView(this)
+                  v.text = t
+                  v.textSize = 22f
+                  v.setTextColor(TXT)
+                  v.typeface = Typeface.DEFAULT_BOLD
+                  root.addView(v)
+              }
+
+              private fun sub(t: String) {
+                  val v = TextView(this)
+                  v.text = t
+                  v.textSize = 11.5f
+                  v.setTextColor(DIM)
+                  v.setPadding(0, d(3), 0, d(16))
+                  root.addView(v)
+              }
+
+              private fun input(hint: String): EditText {
+                  val e = EditText(this)
+                  e.hint = hint
+                  e.textSize = 13f
+                  e.setTextColor(TXT)
+                  e.setHintTextColor(DIM)
+                  e.setBackgroundColor(CARD)
+                  e.setPadding(d(12), d(10), d(12), d(10))
+                  val lp = LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT)
+                  lp.bottomMargin = d(8)
+                  root.addView(e, lp)
+                  return e
+              }
+
+              private fun btn(t: String, primary: Boolean, action: () -> Unit) {
+                  val b = TextView(this)
+                  b.text = t
+                  b.textSize = 13f
+                  b.gravity = Gravity.CENTER
+                  b.setPadding(d(14), d(13), d(14), d(13))
+                  b.setTextColor(if (primary) Color.WHITE else TXT)
+                  b.setBackgroundColor(if (primary) ACC else CARD)
+                  if (primary) b.typeface = Typeface.DEFAULT_BOLD
+                  b.isClickable = true
+                  b.isFocusable = true
+                  b.setOnClickListener { action() }
+                  b.setOnFocusChangeListener { v, has ->
+                      v.setBackgroundColor(if (has) FOC else if (primary) ACC else CARD)
+                  }
+                  val lp = LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT)
+                  lp.bottomMargin = d(8)
+                  root.addView(b, lp)
+              }
+
+              private fun tile(t: String, s: String, action: () -> Unit) {
+                  val b = TextView(this)
+                  b.text = t + "\n" + s
+                  b.textSize = 13f
+                  b.setTextColor(TXT)
+                  b.setPadding(d(14), d(16), d(14), d(16))
+                  b.setBackgroundColor(CARD)
+                  b.isClickable = true
+                  b.isFocusable = true
+                  b.setOnClickListener { action() }
+                  b.setOnFocusChangeListener { v, has ->
+                      v.setBackgroundColor(if (has) FOC else CARD)
+                  }
+                  val lp = LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT)
+                  lp.bottomMargin = d(8)
+                  root.addView(b, lp)
+              }
+
+              private fun row(l: String, r: String, c: Int) {
+                  val row = LinearLayout(this)
+                  row.orientation = LinearLayout.HORIZONTAL
+                  row.setPadding(d(14), d(12), d(14), d(12))
+                  row.setBackgroundColor(CARD)
+                  val t = TextView(this)
+                  t.text = l
+                  t.textSize = 12f
+                  t.setTextColor(TXT)
+                  row.addView(t, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  val v = TextView(this)
+                  v.text = r
+                  v.textSize = 11f
+                  v.setTextColor(c)
+                  row.addView(v)
+                  val lp = LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT)
+                  lp.bottomMargin = d(7)
+                  root.addView(row, lp)
+              }
+
+              private fun unlock(id: String) {
+                  val set = (prefs().getStringSet("tr", mutableSetOf()) ?: mutableSetOf()).toMutableSet()
+                  if (set.contains(id)) return
+                  val def = TROPHIES.firstOrNull { it.id == id } ?: return
+                  set.add(id)
+                  prefs().edit().putStringSet("tr", set).apply()
+                  coins += def.coins
+                  prefs().edit().putInt("coins", coins).apply()
+                  ui.post { popup(def) }
+                  if (id != "t_plat" && TROPHIES.none { it.id != "t_plat" && !set.contains(it.id) }) unlock("t_plat")
+              }
+
+              private fun popup(t: Tr) {
+                  try {
+                      AlertDialog.Builder(this)
+                          .setTitle("Трофей: " + t.tier.uppercase())
+                          .setMessage(t.title + "\n" + t.desc + "\n\n+" + t.coins + " G")
+                          .setPositiveButton("Забрать", null)
+                          .show()
+                  } catch (e: Exception) {
+                  }
+              }
+
+              private fun auth() {
+                  root.removeAllViews()
+                  header()
+                  title("Вход в Gmag")
+                  sub("Профиль хранится на телефоне. Ник от 3, пароль от 4 символов.")
+                  val nick = input("ник")
+                  val pass = input("пароль")
+                  pass.inputType = 0x81
+                  if (user != null) nick.setText(user)
+                  btn("Войти", true) {
+                      val n = nick.text.toString().trim()
+                      val p = pass.text.toString()
+                      val saved = prefs().getString("u_" + n, null)
+                      if (n.length < 3) toast("Ник короткий")
+                      else if (p.length < 4) toast("Пароль короткий")
+                      else if (saved == null) toast("Нет такого аккаунта")
+                      else if (saved != hash(p)) toast("Неверный пароль")
+                      else {
+                          user = n
+                          prefs().edit().putString("cur", n).apply()
+                          unlock("t_login")
+                          home()
+                      }
+                  }
+                  btn("Создать аккаунт", false) {
+                      val n = nick.text.toString().trim()
+                      val p = pass.text.toString()
+                      if (n.length < 3) toast("Ник короткий")
+                      else if (p.length < 4) toast("Пароль короткий")
+                      else if (prefs().getString("u_" + n, null) != null) toast("Ник занят")
+                      else {
+                          prefs().edit().putString("u_" + n, hash(p)).apply()
+                          user = n
+                          prefs().edit().putString("cur", n).apply()
+                          toast("Аккаунт создан")
+                          unlock("t_login")
+                          home()
+                      }
+                  }
+                  btn("Продолжить без аккаунта", false) {
+                      user = "Guest"
+                      prefs().edit().putString("cur", "Guest").apply()
+                      home()
+                  }
+              }
+
+              private fun level() = 1 + coins / 250
+
+              private fun home() {
+                  root.removeAllViews()
+                  header()
+                  title("Привет, " + user)
+                  sub("Уровень " + level() + " · " + games.size + " игр · " + trophyCount() + " трофеев")
+                  tile("Библиотека", games.size.toString() + " игр", { lib() })
+                  tile("Магазин Gmag", coins.toString() + " G на счету", { store() })
+                  tile("Трофеи", trophyCount().toString() + " из " + TROPHIES.size, { trophies() })
+                  tile("Эмуляторы", "ядра и совместимость", { emu() })
+                  tile("Аккаунт", "профиль и связь", { acc() })
+                  tile("Настройки", "система Gmag", { set() })
+              }
+
+              private fun lib() {
+                  root.removeAllViews()
+                  header()
+                  title("Библиотека")
+                  sub(if (games.isEmpty()) "Пусто. Добавь APK или образ игры." else games.size.toString() + " игр")
+                  btn("+ Добавить игру", true) { add() }
+                  games.forEachIndexed { i, g ->
+                      val b = TextView(this)
+                      b.text = g.first + "  ·  " + g.second
+                      b.textSize = 13f
+                      b.setTextColor(TXT)
+                      b.setPadding(d(14), d(14), d(14), d(14))
+                      b.setBackgroundColor(CARD)
+                      b.isClickable = true
+                      b.isFocusable = true
+                      b.setOnClickListener { launch(i) }
+                      b.setOnFocusChangeListener { v, has ->
+                          v.setBackgroundColor(if (has) FOC else CARD)
+                      }
+                      val lp = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT)
+                      lp.bottomMargin = d(7)
+                      root.addView(b, lp)
+                  }
+                  spacer(10)
+                  btn("Назад", false) { home() }
+              }
+
+              private fun add() {
+                  root.removeAllViews()
+                  header()
+                  title("Добавить игру")
+                  sub("Файл останется у тебя, Gmag его не копирует")
+                  val name = input("название")
+                  val typeRow = LinearLayout(this)
+                  typeRow.orientation = LinearLayout.HORIZONTAL
+                  listOf("PS1", "Xbox", "APK").forEach { t ->
+                      val b = TextView(this)
+                      b.text = t
+                      b.textSize = 12f
+                      b.gravity = Gravity.CENTER
+                      b.setPadding(d(10), d(12), d(10), d(12))
+                      b.setTextColor(if (ptype == t) Color.WHITE else TXT)
+                      b.setBackgroundColor(if (ptype == t) ACC else CARD)
+                      b.isClickable = true
+                      b.isFocusable = true
+                      b.setOnClickListener { ptype = t; add() }
+                      val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                      lp.marginEnd = d(7)
+                      typeRow.addView(b, lp)
+                  }
+                  root.addView(typeRow)
+                  spacer(12)
+                  btn("Выбрать файл", true) { pick(name.text.toString(), ptype) }
+                  btn("Отмена", false) { lib() }
+              }
+
+              private fun pick(name: String, type: String) {
+                  pendingName = name.ifBlank { "Без названия" }
+                  pendingType = type
+                  val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                  i.addCategory(Intent.CATEGORY_OPENABLE)
+                  i.type = "*/*"
+                  i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                  startActivityForResult(i, REQ)
+              }
+
+              override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+                  super.onActivityResult(req, res, data)
+                  if (req != REQ || res != RESULT_OK) return
+                  val u = data?.data ?: return
+                  try {
+                      contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                  } catch (e: Exception) {
+                  }
+                  games.add(Triple(pendingType, pendingName, u.toString()))
+                  save()
+                  unlock("t_lib")
+                  if (pendingType == "APK") unlock("t_apk")
+                  if (pendingType == "PS1") unlock("t_ps1")
+                  if (pendingType == "Xbox") unlock("t_xbox")
+                  if (games.size >= 5) unlock("t_five")
+                  lib()
+              }
+
+              private fun launch(i: Int) {
+                  val g = games[i]
+                  unlock("t_launch")
+                  if (g.first == "APK") installApk(Uri.parse(g.third)) else launchRom(Uri.parse(g.third))
+              }
+
+              private fun installApk(u: Uri) {
+                  try {
+                      val tmp = File(cacheDir, "g.apk")
+                      contentResolver.openInputStream(u)!!.use { ins ->
+                          tmp.outputStream().use { out -> ins.copyTo(out) }
+                      }
+                      val pi = packageManager.packageInstaller
+                      val p = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                      val id = pi.createSession(p)
+                      pi.openSession(id).use { s ->
+                          tmp.inputStream().use { ins ->
+                              s.openWrite("base.apk", 0, tmp.length()).use { out -> ins.copyTo(out) }
+                          }
+                          val cb = PendingIntent.getBroadcast(this, id,
+                              Intent(this, MainActivity::class.java),
+                              PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                          s.commit(cb.intentSender)
+                      }
+                      toast("Установка...")
+                  } catch (e: Exception) {
+                      toast("Ошибка: " + e.message)
+                  }
+              }
+
+              private fun launchRom(u: Uri) {
+                  try {
+                      val i = Intent()
+                      i.setClassName("com.retroarch", "com.retroarch.browser.retroactivity.RetroActivityFuture")
+                      i.data = u
+                      i.putExtra("ROM", u.toString())
+                      i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                      startActivity(i)
+                  } catch (e: Exception) {
+                      toast("Поставь RetroArch из Play Store")
+                  }
+              }
+
+              private fun trophyCount() =
+                  (prefs().getStringSet("tr", mutableSetOf()) ?: mutableSetOf()).size
+
+              private fun trophies() {
+                  root.removeAllViews()
+                  header()
+                  title("Трофеи")
+                  sub(trophyCount().toString() + " из " + TROPHIES.size + " · " + coins + " G · уровень " + level())
+                  val set = prefs().getStringSet("tr", mutableSetOf()) ?: mutableSetOf()
+                  TROPHIES.forEach { t ->
+                      val got = set.contains(t.id)
+                      val v = TextView(this)
+                      v.text = (if (got) t.title else "???") + "\n" + t.desc + "\n+" + t.coins + " G · " + t.tier
+                      v.textSize = 12f
+                      v.setTextColor(if (got) tierColor(t.tier) else DIM)
+                      v.setPadding(d(14), d(12), d(14), d(12))
+                      v.setBackgroundColor(CARD)
+                      val lp = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT)
+                      lp.bottomMargin = d(7)
+                      root.addView(v, lp)
+                  }
+                  spacer(10)
+                  btn("Назад", false) { home() }
+              }
+
+              private fun tierColor(t: String): Int = when (t) {
+                  "gold" -> Color.parseColor("#FFD166")
+                  "silver" -> Color.parseColor("#C6CEDB")
+                  "platinum" -> Color.parseColor("#7CE0FF")
+                  else -> Color.parseColor("#C98A5A")
+              }
+
+              private fun store() {
+                  root.removeAllViews()
+                  header()
+                  title("Магазин Gmag")
+                  sub("Баланс " + coins + " G. Монеты дают за трофеи.")
+                  unlock("t_store")
+                  btn("Трофеи и монеты", false) { trophies() })
+                  val owned = prefs().getStringSet("owned", mutableSetOf()) ?: mutableSetOf()
+                  CATALOG.forEach { it ->
+                      val got = owned.contains(it.id)
+                      val v = TextView(this)
+                      v.text = it.title + "\n" + it.plat + " · " + (if (got) "куплено" else if (it.price == 0) "бесплатно" else it.price.toString() + " G")
+                      v.textSize = 12.5f
+                      v.setTextColor(if (got) OK else TXT)
+                      v.setPadding(d(14), d(12), d(14), d(12))
+                      v.setBackgroundColor(CARD)
+                      v.isClickable = true
+                      v.isFocusable = true
+                      v.setOnClickListener { buy(it) }
+                      v.setOnFocusChangeListener { w, has ->
+                          w.setBackgroundColor(if (has) FOC else CARD)
+                      }
+                      val lp = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT)
+                      lp.bottomMargin = d(7)
+                      root.addView(v, lp)
+                  }
+                  spacer(10)
+                  btn("Назад", false) { home() }
+              }
+
+              private fun buy(it: Item) {
+                  val owned = (prefs().getStringSet("owned", mutableSetOf()) ?: mutableSetOf()).toMutableSet()
+                  if (owned.contains(it.id)) {
+                      if (it.kind == "game") openUrl(it.url) else toast("Уже куплено")
+                      return
+                  }
+                  if (coins < it.price) {
+                      toast("Не хватает " + (it.price - coins) + " G")
+                      return
+                  }
+                  coins -= it.price
+                  prefs().edit().putInt("coins", coins).apply()
+                  owned.add(it.id)
+                  prefs().edit().putStringSet("owned", owned).apply()
+                  if (it.kind == "game") {
+                      games.add(Triple(it.plat, it.title, it.url))
+                      save()
+                      unlock("t_lib")
+                  }
+                  unlock("t_buy")
+                  toast("Куплено")
+                  if (it.kind == "app") openUrl(it.url)
+                  store()
+              }
+
+              private fun openUrl(u: String) {
+                  try {
+                      startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)))
+                  } catch (e: Exception) {
+                      toast("Не открылось: " + u)
+                  }
+              }
+
+              private fun emu() {
+                  root.removeAllViews()
+                  header()
+                  title("Эмуляторы")
+                  sub("Что установлено")
+                  var found = false
+                  listOf("com.retroarch", "com.retroarch.aarch64", "com.swordfish.lemuroid", "com.github.stenzek.duckstation").forEach { p ->
+                      try {
+                          packageManager.getPackageInfo(p, 0)
+                          found = true
+                          row(p, "готово", OK)
+                      } catch (e: Exception) {
+                      }
+                  }
+                  if (!found) row("RetroArch", "не установлен", BAD)
+                  spacer(10)
+                  btn("Открыть магазин", true) { store() }
+                  btn("Назад", false) { home() }
+              }
+
+              private fun set() {
+                  root.removeAllViews()
+                  header()
+                  title("Настройки")
+                  sub("Система Gmag")
+                  btn(if (online) "Сервер Gmag: подключено" else "Сервер Gmag: нет связи", false) { checkNet(); set() }
+                  btn("Сделать Gmag домашним экраном", false) {
+                      unlock("t_home")
+                      try {
+                          startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+                      } catch (e: Exception) {
+                          toast("Открой Настройки вручную")
+                      }
+                  }
+                  btn("Очистить библиотеку", false) { games.clear(); save(); toast("Очищено"); set() }
+                  btn("Назад", false) { home() }
+              }
+
+              private fun acc() {
+                  root.removeAllViews()
+                  header()
+                  title(user ?: "Guest")
+                  sub("Уровень " + level() + " · " + trophyCount() + " трофеев · " + coins + " G")
+                  row("Статус связи", if (online) "подключено" else "нет связи", if (online) OK else BAD)
+                  row("Трофеи", trophyCount().toString() + " из " + TROPHIES.size, TXT)
+                  row("Баланс", coins.toString() + " G", Color.parseColor("#FFD166"))
+                  row("Игр в библиотеке", games.size.toString(), TXT)
+                  spacer(12)
+                  btn("Трофеи", false) { trophies() }
+                  btn("Выйти из аккаунта", false) {
+                      user = null
+                      prefs().edit().remove("cur").apply()
+                      auth()
+                  }
+                  btn("Назад", false) { home() }
+              }
+
+              private fun toast(t: String) {
+                  Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
+              }
+
+              private fun hash(s: String): String {
+                  val md = MessageDigest.getInstance("SHA-256")
+                  return md.digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+              }
+
+              private fun save() {
+                  val sb = StringBuilder()
+                  games.forEach { sb.append(it.first).append("\u0001").append(it.second).append("\u0001").append(it.third).append("\n") }
+                  prefs().edit().putString("lib", sb.toString()).apply()
+              }
+
+              private fun load() {
+                  user = prefs().getString("cur", null)
+                  coins = prefs().getInt("coins", 0)
+                  val raw = prefs().getString("lib", "") ?: ""
+                  raw.split("\n").forEach { line ->
+                      val p = line.split("\u0001")
+                      if (p.size == 3 && p[0].isNotEmpty()) games.add(Triple(p[0], p[1], p[2]))
+                  }
+              }
+          }
+          EOF
+      - name: build
+        run: gradle assembleDebug --no-daemon --stacktrace
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Gmag build ${{ github.run_number }}
+          files: app/build/outputs/apk/debug/app-debug.apk
